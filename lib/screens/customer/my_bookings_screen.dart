@@ -5,7 +5,6 @@ import '../../core/theme/app_theme.dart';
 import '../../models/booking_model.dart';
 import '../../providers/booking_provider.dart';
 import '../../widgets/error_banner.dart';
-import '../../widgets/mock_payment_sheet.dart';
 import 'booking_detail_screen.dart';
 
 class MyBookingsView extends StatelessWidget {
@@ -352,23 +351,6 @@ class _BookingCard extends StatelessWidget {
                     spacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (!booking.isPaid && !isCancelled)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: OutlinedButton(
-                            onPressed: () async {
-                              await showMockPaymentSheet(
-                                context,
-                                booking: booking,
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppTheme.tealAccent,
-                              side: const BorderSide(color: AppTheme.tealAccent),
-                            ),
-                            child: const Text('Pay Now'),
-                          ),
-                        ),
                       if (booking.isCancellable)
                         TextButton(
                           onPressed: () => _confirmCancel(context),

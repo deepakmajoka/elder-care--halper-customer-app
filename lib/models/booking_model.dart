@@ -299,6 +299,18 @@ class TimelineUpdateModel {
   }
 }
 
+class VerifiedPaymentResult {
+  final String razorpayOrderId;
+  final String razorpayPaymentId;
+  final String razorpaySignature;
+
+  const VerifiedPaymentResult({
+    required this.razorpayOrderId,
+    required this.razorpayPaymentId,
+    required this.razorpaySignature,
+  });
+}
+
 class PaymentOrderModel {
   final String mode;
   final String keyId;
@@ -316,8 +328,8 @@ class PaymentOrderModel {
     required this.amountPaise,
     required this.amountInInr,
     required this.currency,
-    required this.bookingId,
-    required this.bookingCode,
+    this.bookingId = '',
+    this.bookingCode = '',
   });
 
   factory PaymentOrderModel.fromJson(Map<String, dynamic> json) {
@@ -334,6 +346,51 @@ class PaymentOrderModel {
   }
 }
 
+class PartnerLocationModel {
+  final double lat;
+  final double lng;
+  final String locationText;
+  final String city;
+  final String state;
+  final DateTime? updatedAt;
+
+  const PartnerLocationModel({
+    required this.lat,
+    required this.lng,
+    this.locationText = '',
+    this.city = '',
+    this.state = '',
+    this.updatedAt,
+  });
+
+  factory PartnerLocationModel.fromJson(Map<String, dynamic>? json) {
+    if (json == null) {
+      return const PartnerLocationModel(lat: 0, lng: 0);
+    }
+
+    double? parsedLng;
+    double? parsedLat;
+    final rawCoords = json['coordinates'];
+    if (rawCoords is List && rawCoords.length == 2) {
+      parsedLng = (rawCoords[0] as num?)?.toDouble();
+      parsedLat = (rawCoords[1] as num?)?.toDouble();
+    }
+    parsedLat ??= (json['lat'] as num?)?.toDouble() ?? 0;
+    parsedLng ??= (json['lng'] as num?)?.toDouble() ?? 0;
+
+    return PartnerLocationModel(
+      lat: parsedLat,
+      lng: parsedLng,
+      locationText: (json['locationText'] ?? '').toString(),
+      city: (json['city'] ?? '').toString(),
+      state: (json['state'] ?? '').toString(),
+      updatedAt: DateTime.tryParse(
+        (json['updatedAt'] ?? json['timestamp'] ?? '').toString(),
+      ),
+    );
+  }
+}
+
 class BookingModel {
   final String id;
   final String bookingCode;
@@ -345,6 +402,12 @@ class BookingModel {
   final String timeSlot;
   final PickupLocationModel pickupLocation;
   final DestinationLocationModel destinationLocation;
+  final List<double>? pickupCoords;
+  final List<double>? destinationCoords;
+  final String matchRadiusPreference;
+  final PartnerLocationModel? lastPartnerLocation;
+  final String startPin;
+  final bool isStartPinVerified;
   final String specialInstructions;
   final PricingModel pricing;
   final UserModel? assignedCompanion;
@@ -365,6 +428,12 @@ class BookingModel {
     required this.timeSlot,
     required this.pickupLocation,
     required this.destinationLocation,
+    this.pickupCoords,
+    this.destinationCoords,
+    this.matchRadiusPreference = 'pickup',
+    this.lastPartnerLocation,
+    this.startPin = '',
+    this.isStartPinVerified = false,
     this.specialInstructions = '',
     required this.pricing,
     this.assignedCompanion,
@@ -397,6 +466,8 @@ class BookingModel {
     List<TimelineUpdateModel>? timelineUpdates,
     bool? isReviewed,
     UserModel? assignedCompanion,
+    PartnerLocationModel? lastPartnerLocation,
+    bool? isStartPinVerified,
   }) {
     return BookingModel(
       id: id,
@@ -409,6 +480,12 @@ class BookingModel {
       timeSlot: timeSlot,
       pickupLocation: pickupLocation,
       destinationLocation: destinationLocation,
+      pickupCoords: pickupCoords,
+      destinationCoords: destinationCoords,
+      matchRadiusPreference: matchRadiusPreference,
+      lastPartnerLocation: lastPartnerLocation ?? this.lastPartnerLocation,
+      startPin: startPin,
+      isStartPinVerified: isStartPinVerified ?? this.isStartPinVerified,
       specialInstructions: specialInstructions,
       pricing: pricing,
       assignedCompanion: assignedCompanion ?? this.assignedCompanion,
@@ -448,6 +525,16 @@ class BookingModel {
   factory BookingModel.fromJson(Map<String, dynamic> json) {
     final rawCompanion = json['assignedCompanion'];
     final rawTimeline = json['timelineUpdates'];
+    final rawLastLoc = json['lastPartnerLocation'];
+
+    List<double>? parsePair(dynamic raw) {
+      if (raw is List && raw.length == 2) {
+        final a = (raw[0] as num?)?.toDouble();
+        final b = (raw[1] as num?)?.toDouble();
+        if (a != null && b != null) return [a, b];
+      }
+      return null;
+    }
 
     return BookingModel(
       id: (json['_id'] ?? json['id'] ?? '').toString(),
@@ -468,6 +555,15 @@ class BookingModel {
       destinationLocation: DestinationLocationModel.fromJson(
         json['destinationLocation'] as Map<String, dynamic>?,
       ),
+      pickupCoords: parsePair(json['pickupCoords']),
+      destinationCoords: parsePair(json['destinationCoords']),
+      matchRadiusPreference:
+          (json['matchRadiusPreference'] ?? 'pickup').toString(),
+      lastPartnerLocation: rawLastLoc is Map<String, dynamic>
+          ? PartnerLocationModel.fromJson(rawLastLoc)
+          : null,
+      startPin: (json['startPin'] ?? '').toString(),
+      isStartPinVerified: json['isStartPinVerified'] == true,
       specialInstructions: (json['specialInstructions'] ?? '').toString(),
       pricing: PricingModel.fromJson(json['pricing'] as Map<String, dynamic>?),
       assignedCompanion: rawCompanion is Map<String, dynamic>

@@ -7,11 +7,12 @@ import '../providers/booking_provider.dart';
 import 'error_banner.dart';
 import 'primary_button.dart';
 
-Future<bool> showMockPaymentSheet(
+Future<VerifiedPaymentResult?> showMockPaymentSheet(
   BuildContext context, {
-  required BookingModel booking,
+  required String serviceType,
+  required String durationType,
 }) async {
-  final result = await showModalBottomSheet<bool>(
+  return showModalBottomSheet<VerifiedPaymentResult?>(
     context: context,
     isScrollControlled: true,
     isDismissible: false,
@@ -19,15 +20,21 @@ Future<bool> showMockPaymentSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => _MockPaymentSheet(booking: booking),
+    builder: (_) => _MockPaymentSheet(
+      serviceType: serviceType,
+      durationType: durationType,
+    ),
   );
-  return result == true;
 }
 
 class _MockPaymentSheet extends StatefulWidget {
-  final BookingModel booking;
+  final String serviceType;
+  final String durationType;
 
-  const _MockPaymentSheet({required this.booking});
+  const _MockPaymentSheet({
+    required this.serviceType,
+    required this.durationType,
+  });
 
   @override
   State<_MockPaymentSheet> createState() => _MockPaymentSheetState();
@@ -46,7 +53,10 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
 
   Future<void> _initOrder() async {
     final provider = context.read<BookingProvider>();
-    final order = await provider.createPaymentOrder(widget.booking.id);
+    final order = await provider.createPaymentOrder(
+      serviceType: widget.serviceType,
+      durationType: widget.durationType,
+    );
     if (!mounted) return;
     setState(() {
       _order = order;
@@ -64,16 +74,15 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
     final provider = context.read<BookingProvider>();
     final mockPaymentId = 'pay_mock_${DateTime.now().millisecondsSinceEpoch}';
 
-    final updated = await provider.verifyPayment(
-      bookingId: widget.booking.id,
+    final verified = await provider.verifyCheckoutPayment(
       razorpayOrderId: order.orderId,
       razorpayPaymentId: mockPaymentId,
       razorpaySignature: 'mock_signature',
     );
 
     if (!mounted) return;
-    if (updated != null) {
-      Navigator.of(context).pop(true);
+    if (verified != null) {
+      Navigator.of(context).pop(verified);
     } else {
       setState(() {
         _localError = provider.errorMessage ?? 'Payment verification failed.';
@@ -84,7 +93,8 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
   @override
   Widget build(BuildContext context) {
     final isProcessing = context.watch<BookingProvider>().isProcessingPayment;
-    final service = ServiceOption.byKey(widget.booking.serviceType);
+    final service = ServiceOption.byKey(widget.serviceType);
+    final duration = DurationOption.byKey(widget.durationType);
 
     return SafeArea(
       child: Padding(
@@ -117,7 +127,7 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Razorpay Checkout',
+                        'Online Checkout (Mandatory)',
                         style: TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.w700,
@@ -125,7 +135,7 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
                         ),
                       ),
                       Text(
-                        'Booking ${widget.booking.bookingCode} • ${service.shortTitle}',
+                        '${service.shortTitle} • ${duration.label}',
                         style: const TextStyle(
                           fontSize: 14,
                           color: AppTheme.textMuted,
@@ -162,7 +172,7 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'Total Amount',
+                          'Total Online Payable',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -189,7 +199,7 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Mode: ${_order!.mode.toUpperCase()} (Local Dev Payment)',
+                      'UPI / Card / NetBanking (${_order!.mode.toUpperCase()} Mode)',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -211,13 +221,16 @@ class _MockPaymentSheetState extends State<_MockPaymentSheet> {
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
-              height: 48,
+              height: 44,
               child: TextButton(
                 onPressed:
-                    isProcessing ? null : () => Navigator.of(context).pop(false),
+                    isProcessing ? null : () => Navigator.of(context).pop(null),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.textMuted,
+                ),
                 child: const Text(
-                  'Pay Later',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  'Cancel Payment',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
               ),
             ),

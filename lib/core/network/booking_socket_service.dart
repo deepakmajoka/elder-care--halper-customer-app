@@ -13,6 +13,7 @@ class BookingSocketService {
   void connectAndJoin({
     required String bookingId,
     required void Function(Map<String, dynamic> data) onBookingUpdated,
+    void Function(Map<String, dynamic> data)? onPartnerLocationUpdate,
     void Function(Map<String, dynamic> data)? onSosAlert,
     void Function(bool connected)? onConnectionChanged,
   }) {
@@ -44,6 +45,18 @@ class BookingSocketService {
     socket.on('booking_updated', (payload) {
       if (payload is Map) {
         onBookingUpdated(Map<String, dynamic>.from(payload));
+      }
+    });
+
+    socket.on('partner_location_update', (payload) {
+      if (payload is Map && onPartnerLocationUpdate != null) {
+        onPartnerLocationUpdate(Map<String, dynamic>.from(payload));
+      }
+    });
+
+    socket.on('companion_location', (payload) {
+      if (payload is Map && onPartnerLocationUpdate != null) {
+        onPartnerLocationUpdate(Map<String, dynamic>.from(payload));
       }
     });
 

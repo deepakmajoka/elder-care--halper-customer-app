@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/api_constants.dart';
 import '../../core/network/booking_socket_service.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/booking_model.dart';
 import '../../models/user_model.dart';
@@ -73,6 +74,10 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
           _openReviewModal(current);
         }
       },
+      onPartnerLocationUpdate: (payload) {
+        if (!mounted) return;
+        provider.applyPartnerLocationUpdate(payload);
+      },
       onSosAlert: (payload) {
         if (!mounted) return;
         final msg = (payload['message'] ?? 'Emergency SOS triggered!').toString();
@@ -108,6 +113,61 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
           SnackBar(content: Text('Companion Phone: $phone')),
         );
       }
+    }
+  }
+
+  Future<void> _shareTripOnWhatsApp(BookingModel booking) async {
+    final service = ServiceOption.byKey(booking.serviceType);
+    final companion = booking.assignedCompanion;
+    final compName = companion != null && companion.fullName.isNotEmpty
+        ? companion.fullName
+        : 'Pending Assignment';
+    final compPhone = companion?.phone ?? 'N/A';
+    final verifiedLabel = companion != null && companion.isGovtVerified
+        ? '✓ Govt Aadhaar Verified'
+        : 'Verification Pending';
+    final destText = [
+      booking.destinationLocation.name,
+      booking.destinationLocation.address,
+    ].where((e) => e.trim().isNotEmpty).join(', ');
+
+    final message = StringBuffer()
+      ..writeln('*CareBuddy Trip Safety Details*')
+      ..writeln('Booking ID: ${booking.bookingCode}')
+      ..writeln(
+        'Beneficiary: ${booking.beneficiaryDetails.name} (${booking.beneficiaryDetails.relation})',
+      )
+      ..writeln('Service: ${service.title}')
+      ..writeln('Status: ${booking.readableStatus}')
+      ..writeln('Companion: $compName ($compPhone)')
+      ..writeln('Verification: $verifiedLabel')
+      ..writeln('Pickup: ${booking.pickupLocation.address}');
+
+    if (destText.isNotEmpty) {
+      message.writeln('Destination: $destText');
+    }
+    if (booking.lastPartnerLocation != null) {
+      final loc = booking.lastPartnerLocation!;
+      final label = loc.locationText.isNotEmpty
+          ? loc.locationText
+          : '${loc.lat.toStringAsFixed(4)}, ${loc.lng.toStringAsFixed(4)}';
+      message.writeln('Live Helper Location: $label');
+    }
+
+    final waUrl = Uri.parse(
+      'https://wa.me/?text=${Uri.encodeComponent(message.toString())}',
+    );
+
+    final launched = await launchUrl(
+      waUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open WhatsApp on this device.'),
+        ),
+      );
     }
   }
 
@@ -275,12 +335,50 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                 const SizedBox(height: 14),
               ],
               _SummaryHeaderCard(booking: booking, service: service),
-              const SizedBox(height: 16),
+              if (booking.startPin.isNotEmpty &&
+                  booking.status != 'completed' &&
+                  booking.status != 'cancelled') ...[
+                const SizedBox(height: 14),
+                _StartPinSecurityBox(
+                  startPin: booking.startPin,
+                  isVerified: booking.isStartPinVerified,
+                ),
+              ],
+              const SizedBox(height: 14),
               _CompanionCard(
                 companion: companion,
                 onCall: companion != null
                     ? () => _callCompanion(companion.phone)
                     : null,
+              ),
+              if (booking.lastPartnerLocation != null &&
+                  booking.isActiveTrip) ...[
+                const SizedBox(height: 12),
+                _LiveHelperLocationCard(
+                  booking: booking,
+                  location: booking.lastPartnerLocation!,
+                ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () => _shareTripOnWhatsApp(booking),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF15803D),
+                    side: const BorderSide(color: Color(0xFF22C55E), width: 1.5),
+                    backgroundColor: const Color(0xFFF0FDF4),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.share_rounded),
+                  label: const Text(
+                    'Share Trip on WhatsApp',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                ),
               ),
               if (booking.status == 'completed' && !booking.isReviewed) ...[
                 const SizedBox(height: 16),
@@ -612,13 +710,48 @@ class _CompanionCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    companion!.fullName.isNotEmpty
-                        ? companion!.fullName
-                        : 'Verified Companion',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          companion!.fullName.isNotEmpty
+                              ? companion!.fullName
+                              : 'Verified Companion',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (companion!.isGovtVerified) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.verified_rounded,
+                          color: Color(0xFF1D9BF0),
+                          size: 20,
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 3),
+                  if (companion!.isGovtVerified) ...[
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text(
+                        '✓ Govt Aadhaar Verified',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 4),
                   Text(
                     '${compProfile?.rating.toStringAsFixed(1) ?? '5.0'} ★  •  '
                     '${compProfile?.qualification.isNotEmpty == true ? compProfile!.qualification : 'Verified Helper'}',
@@ -635,6 +768,201 @@ class _CompanionCard extends StatelessWidget {
               ),
               icon: const Icon(Icons.call_rounded, size: 18),
               label: const Text('Call'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StartPinSecurityBox extends StatelessWidget {
+  final String startPin;
+  final bool isVerified;
+
+  const _StartPinSecurityBox({
+    required this.startPin,
+    required this.isVerified,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isVerified ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isVerified ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+          width: 1.5,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              isVerified ? Icons.verified_user_rounded : Icons.lock_rounded,
+              color: isVerified
+                  ? const Color(0xFF047857)
+                  : const Color(0xFFD97706),
+              size: 26,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isVerified
+                      ? 'Trip Start PIN Verified ✓'
+                      : '4-Digit Trip Start Security PIN',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14.5,
+                    color: isVerified
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF92400E),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isVerified
+                      ? 'Your CareBuddy verified PIN $startPin and started the trip.'
+                      : 'Share this PIN with your CareBuddy only when they arrive at your doorstep.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isVerified
+                        ? const Color(0xFF047857)
+                        : const Color(0xFF78350F),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.navyPrimary,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              startPin.split('').join(' '),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.5,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveHelperLocationCard extends StatelessWidget {
+  final BookingModel booking;
+  final PartnerLocationModel location;
+
+  const _LiveHelperLocationCard({
+    required this.booking,
+    required this.location,
+  });
+
+  String _formatUpdatedAt(DateTime? dt) {
+    if (dt == null) return 'Just now';
+    final diff = DateTime.now().difference(dt.toLocal());
+    if (diff.inSeconds < 15) return 'Just now';
+    if (diff.inMinutes < 1) return '${diff.inSeconds}s ago';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    final local = dt.toLocal();
+    return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final targetLat = booking.pickupLocation.lat ??
+        (booking.pickupCoords?.length == 2 ? booking.pickupCoords![1] : null);
+    final targetLng = booking.pickupLocation.lng ??
+        (booking.pickupCoords?.length == 2 ? booking.pickupCoords![0] : null);
+
+    double? distanceKm;
+    if (targetLat != null && targetLng != null) {
+      distanceKm = CustomerLocationService.distanceKmBetween(
+        location.lat,
+        location.lng,
+        targetLat,
+        targetLng,
+      );
+    }
+
+    final placeText = location.locationText.isNotEmpty
+        ? location.locationText
+        : [location.city, location.state]
+            .where((s) => s.trim().isNotEmpty)
+            .join(', ');
+
+    return Card(
+      color: const Color(0xFFF0FDFA),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.tealAccent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.navigation_rounded,
+                color: AppTheme.tealAccent,
+                size: 26,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Live Helper Location',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                      color: AppTheme.navyPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    placeText.isNotEmpty
+                        ? placeText
+                        : 'GPS: ${location.lat.toStringAsFixed(4)}, ${location.lng.toStringAsFixed(4)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textDark,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Updated ${_formatUpdatedAt(location.updatedAt)}'
+                    '${distanceKm != null ? ' • ${distanceKm.toStringAsFixed(1)} km from pickup' : ''}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textMuted,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

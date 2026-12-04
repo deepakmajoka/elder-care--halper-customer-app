@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/booking_model.dart';
 import '../../providers/auth_provider.dart';
@@ -27,7 +28,14 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
   late String _serviceType;
   String _durationType = 'half_day_4hrs';
   String _preferredCompanionGender = 'any';
+  String _matchRadiusPreference = 'pickup';
   bool _bookingForSelf = false;
+  bool _detectingPickupGps = false;
+
+  double? _pickupLat;
+  double? _pickupLng;
+  double? _destLat;
+  double? _destLng;
 
   final _beneficiaryNameCtrl = TextEditingController();
   final _beneficiaryAgeCtrl = TextEditingController();
@@ -68,13 +76,55 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
     }
 
     final user = context.read<AuthProvider>().user;
-    if (user != null && user.address.formatted.isNotEmpty) {
-      _pickupAddressCtrl.text = user.address.formatted;
+    if (user != null) {
+      if (user.address.formatted.isNotEmpty) {
+        _pickupAddressCtrl.text = user.address.formatted;
+      }
+      if (user.address.coordinates != null &&
+          user.address.coordinates!.length == 2) {
+        _pickupLat = user.address.coordinates![0];
+        _pickupLng = user.address.coordinates![1];
+      }
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshFare();
+      if (_pickupLat == null || _pickupLng == null) {
+        _detectPickupGps(silent: true);
+      }
     });
+  }
+
+  Future<void> _detectPickupGps({bool silent = false}) async {
+    if (!mounted) return;
+    setState(() => _detectingPickupGps = true);
+
+    final gps = await CustomerLocationService.detectCurrentLocation();
+    if (!mounted) return;
+
+    setState(() {
+      _detectingPickupGps = false;
+      if (gps != null) {
+        _pickupLat = gps.lat;
+        _pickupLng = gps.lng;
+        if (_pickupAddressCtrl.text.trim().isEmpty &&
+            gps.formattedAddress.isNotEmpty) {
+          _pickupAddressCtrl.text = gps.formattedAddress;
+        }
+      }
+    });
+
+    if (!silent) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            gps != null
+                ? 'GPS captured: ${gps.lat.toStringAsFixed(4)}, ${gps.lng.toStringAsFixed(4)}'
+                : 'Unable to fetch GPS. Address will still be saved.',
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -143,6 +193,48 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
   Future<void> _submitBooking() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    // Best-effort geocoding if user entered addresses without GPS coordinates yet
+    if ((_pickupLat == null || _pickupLng == null) &&
+        _pickupAddressCtrl.text.trim().isNotEmpty) {
+      final geocodedPickup = await CustomerLocationService.geocodeAddress(
+        _pickupAddressCtrl.text.trim(),
+      );
+      if (geocodedPickup != null) {
+        _pickupLat = geocodedPickup.lat;
+        _pickupLng = geocodedPickup.lng;
+      }
+    }
+    if ((_destLat == null || _destLng == null) &&
+        (_destNameCtrl.text.trim().isNotEmpty ||
+            _destAddressCtrl.text.trim().isNotEmpty)) {
+      final query = '${_destNameCtrl.text.trim()} ${_destAddressCtrl.text.trim()}'.trim();
+      final geocodedDest = await CustomerLocationService.geocodeAddress(query);
+      if (geocodedDest != null) {
+        _destLat = geocodedDest.lat;
+        _destLng = geocodedDest.lng;
+      }
+    }
+    if (!mounted) return;
+
+    final verifiedPayment = await showMockPaymentSheet(
+      context,
+      serviceType: _serviceType,
+      durationType: _durationType,
+    );
+    if (!mounted) return;
+
+    if (verifiedPayment == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Online payment is mandatory before confirming your booking.',
+          ),
+          backgroundColor: AppTheme.coralDanger,
+        ),
+      );
+      return;
+    }
+
     final provider = context.read<BookingProvider>();
     final parsedAge = _beneficiaryAgeCtrl.text.trim().isNotEmpty
         ? int.tryParse(_beneficiaryAgeCtrl.text.trim())
@@ -164,27 +256,35 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
       pickupLocation: PickupLocationModel(
         address: _pickupAddressCtrl.text,
         landmark: _landmarkCtrl.text,
+        lat: _pickupLat,
+        lng: _pickupLng,
       ),
       destinationLocation: DestinationLocationModel(
         name: _destNameCtrl.text,
         address: _destAddressCtrl.text,
+        lat: _destLat,
+        lng: _destLng,
       ),
+      matchRadiusPreference: _matchRadiusPreference,
+      pickupCoords: _pickupLat != null && _pickupLng != null
+          ? [_pickupLng!, _pickupLat!]
+          : null,
+      destinationCoords: _destLat != null && _destLng != null
+          ? [_destLng!, _destLat!]
+          : null,
       specialInstructions: _instructionsCtrl.text,
+      razorpayOrderId: verifiedPayment.razorpayOrderId,
+      razorpayPaymentId: verifiedPayment.razorpayPaymentId,
     );
 
     if (booking == null || !mounted) return;
 
-    final paid = await showMockPaymentSheet(context, booking: booking);
-    if (!mounted) return;
-
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          paid
-              ? 'Booking ${booking.bookingCode} confirmed & paid!'
-              : 'Booking ${booking.bookingCode} created (payment pending).',
+          'Booking ${booking.bookingCode} paid & confirmed!',
         ),
-        backgroundColor: paid ? AppTheme.successGreen : AppTheme.navyPrimary,
+        backgroundColor: AppTheme.successGreen,
       ),
     );
     Navigator.of(context).pop(true);
@@ -467,15 +567,34 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
               const SizedBox(height: 12),
               TextFormField(
                 controller: _pickupAddressCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Pickup Address *',
                   hintText: 'House / Street / Market Gate',
-                  prefixIcon: Icon(Icons.my_location_rounded),
+                  prefixIcon: const Icon(Icons.my_location_rounded),
+                  suffixIcon: TextButton(
+                    onPressed:
+                        _detectingPickupGps ? null : () => _detectPickupGps(),
+                    child: Text(
+                      _detectingPickupGps ? 'GPS...' : 'Use GPS',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 ),
                 validator: (v) => (v ?? '').trim().isEmpty
                     ? 'Pickup address is required.'
                     : null,
               ),
+              if (_pickupLat != null && _pickupLng != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Pickup GPS ready (${_pickupLat!.toStringAsFixed(4)}, ${_pickupLng!.toStringAsFixed(4)})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.tealAccent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextFormField(
                 controller: _landmarkCtrl,
@@ -500,6 +619,34 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
                   labelText: 'Destination Address (Optional)',
                   hintText: 'Area or sector',
                 ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Find Helper Within 8 km of:',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                  color: AppTheme.navyPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _GenderPrefTile(
+                    label: 'Pickup Location',
+                    badge: 'Default',
+                    selected: _matchRadiusPreference == 'pickup',
+                    onTap: () =>
+                        setState(() => _matchRadiusPreference = 'pickup'),
+                  ),
+                  const SizedBox(width: 10),
+                  _GenderPrefTile(
+                    label: 'Hospital / Market Destination',
+                    selected: _matchRadiusPreference == 'destination',
+                    onTap: () =>
+                        setState(() => _matchRadiusPreference = 'destination'),
+                  ),
+                ],
               ),
               const SizedBox(height: 14),
               Row(
@@ -562,14 +709,61 @@ class _CreateBookingScreenState extends State<CreateBookingScreen> {
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
+              const _SectionHeader(
+                step: '5',
+                title: 'Payment Method',
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppTheme.tealSoft,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.tealAccent, width: 1.8),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.radio_button_checked_rounded,
+                      color: AppTheme.tealAccent,
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pay Online Now (UPI / Card / NetBanking)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                              color: AppTheme.navyPrimary,
+                            ),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            '100% online prepayment required before booking confirmation. Cash / Pay Later is not available.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
               PrimaryButton(
                 label: fare != null
-                    ? 'Confirm Booking • ₹${fare.totalAmount}'
-                    : 'Confirm Booking',
-                icon: Icons.check_circle_outline_rounded,
+                    ? 'Pay ₹${fare.totalAmount} & Confirm Booking'
+                    : 'Pay Online & Confirm Booking',
+                icon: Icons.lock_outline_rounded,
                 backgroundColor: AppTheme.tealAccent,
-                isLoading: bookingProvider.isSubmitting,
+                isLoading: bookingProvider.isSubmitting ||
+                    bookingProvider.isProcessingPayment,
                 onPressed: _submitBooking,
               ),
               const SizedBox(height: 16),

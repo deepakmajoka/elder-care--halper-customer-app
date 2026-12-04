@@ -83,7 +83,7 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
-  /// POST /api/bookings
+  /// POST /api/bookings (requires pre-verified online payment)
   Future<BookingModel?> createBooking({
     required BeneficiaryDetailsModel beneficiaryDetails,
     required String serviceType,
@@ -92,7 +92,12 @@ class BookingProvider extends ChangeNotifier {
     required DateTime scheduledDate,
     required String timeSlot,
     required PickupLocationModel pickupLocation,
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
     DestinationLocationModel? destinationLocation,
+    String matchRadiusPreference = 'pickup',
+    List<double>? pickupCoords,
+    List<double>? destinationCoords,
     String specialInstructions = '',
   }) async {
     _isSubmitting = true;
@@ -110,6 +115,15 @@ class BookingProvider extends ChangeNotifier {
           'scheduledDate': scheduledDate.toUtc().toIso8601String(),
           'timeSlot': timeSlot,
           'pickupLocation': pickupLocation.toJson(),
+          'matchRadiusPreference': matchRadiusPreference,
+          if (pickupCoords != null && pickupCoords.length == 2)
+            'pickupCoords': pickupCoords,
+          if (destinationCoords != null && destinationCoords.length == 2)
+            'destinationCoords': destinationCoords,
+          'paymentMethod': 'online',
+          'paymentStatus': 'paid',
+          'razorpayOrderId': razorpayOrderId,
+          'razorpayPaymentId': razorpayPaymentId,
           if (destinationLocation != null &&
               (destinationLocation.name.isNotEmpty ||
                   destinationLocation.address.isNotEmpty))
@@ -215,8 +229,12 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
-  /// POST /api/payments/create-order
-  Future<PaymentOrderModel?> createPaymentOrder(String bookingId) async {
+  /// POST /api/payments/create-order (pre-booking checkout or existing booking)
+  Future<PaymentOrderModel?> createPaymentOrder({
+    required String serviceType,
+    required String durationType,
+    String? bookingId,
+  }) async {
     _isProcessingPayment = true;
     _errorMessage = null;
     notifyListeners();
@@ -224,7 +242,11 @@ class BookingProvider extends ChangeNotifier {
     try {
       final response = await _apiClient.post(
         ApiConstants.createPaymentOrder,
-        data: {'bookingId': bookingId},
+        data: {
+          'serviceType': serviceType,
+          'durationType': durationType,
+          if (bookingId != null && bookingId.isNotEmpty) 'bookingId': bookingId,
+        },
       );
       final data = response['data'] as Map<String, dynamic>?;
       if (data == null) {
@@ -247,9 +269,8 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
-  /// POST /api/payments/verify
-  Future<BookingModel?> verifyPayment({
-    required String bookingId,
+  /// POST /api/payments/verify (verifies online Razorpay payment prior to booking)
+  Future<VerifiedPaymentResult?> verifyCheckoutPayment({
     required String razorpayOrderId,
     required String razorpayPaymentId,
     required String razorpaySignature,
@@ -262,7 +283,6 @@ class BookingProvider extends ChangeNotifier {
       final response = await _apiClient.post(
         ApiConstants.verifyPayment,
         data: {
-          'bookingId': bookingId,
           'razorpayOrderId': razorpayOrderId,
           'razorpayPaymentId': razorpayPaymentId,
           'razorpaySignature': razorpaySignature,
@@ -270,19 +290,17 @@ class BookingProvider extends ChangeNotifier {
       );
 
       final data = response['data'] as Map<String, dynamic>?;
-      final bookingJson = data?['booking'] as Map<String, dynamic>?;
-      if (bookingJson == null) {
-        throw const ApiException('Invalid payment verification response.');
+      if (data == null || data['verified'] != true) {
+        throw const ApiException('Payment verification failed on server.');
       }
-
-      final updated = BookingModel.fromJson(bookingJson);
-      _activeBookings = _activeBookings
-          .map((item) => item.id == updated.id ? updated : item)
-          .toList();
 
       _isProcessingPayment = false;
       notifyListeners();
-      return updated;
+      return VerifiedPaymentResult(
+        razorpayOrderId: razorpayOrderId,
+        razorpayPaymentId: razorpayPaymentId,
+        razorpaySignature: razorpaySignature,
+      );
     } on ApiException catch (e) {
       _errorMessage = e.message;
       _isProcessingPayment = false;
@@ -363,6 +381,24 @@ class BookingProvider extends ChangeNotifier {
     if (newStatus == 'assigned' && current.assignedCompanion == null) {
       fetchLiveStatus(current.id, silent: true);
     }
+  }
+
+  /// Applies real-time Socket.IO `partner_location_update` payload to selectedBooking.
+  void applyPartnerLocationUpdate(Map<String, dynamic> payload) {
+    final payloadBookingId = (payload['bookingId'] ?? '').toString();
+    final current = _selectedBooking;
+    if (current == null ||
+        (payloadBookingId.isNotEmpty && current.id != payloadBookingId)) {
+      return;
+    }
+
+    final loc = PartnerLocationModel.fromJson(payload);
+    if (loc.lat == 0 && loc.lng == 0) return;
+
+    final updated = current.copyWith(lastPartnerLocation: loc);
+    _selectedBooking = updated;
+    _syncBookingInLists(updated);
+    notifyListeners();
   }
 
   /// POST /api/bookings/:id/sos

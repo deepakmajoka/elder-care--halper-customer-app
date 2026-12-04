@@ -51,19 +51,24 @@ class AddressModel {
 
 class CompanionSummaryModel {
   final String qualification;
+  final String kycStatus;
   final double rating;
   final int totalTrips;
 
   const CompanionSummaryModel({
     this.qualification = '',
+    this.kycStatus = '',
     this.rating = 5.0,
     this.totalTrips = 0,
   });
+
+  bool get isKycApproved => kycStatus == 'approved' || kycStatus == 'verified';
 
   factory CompanionSummaryModel.fromJson(Map<String, dynamic>? json) {
     if (json == null) return const CompanionSummaryModel();
     return CompanionSummaryModel(
       qualification: (json['qualification'] ?? '').toString(),
+      kycStatus: (json['kycStatus'] ?? '').toString(),
       rating: (json['rating'] as num?)?.toDouble() ?? 5.0,
       totalTrips: (json['totalTrips'] as num?)?.toInt() ?? 0,
     );
@@ -80,6 +85,8 @@ class UserModel {
   final String profilePhoto;
   final String role;
   final AddressModel address;
+  final bool isAadhaarVerified;
+  final String aadhaarLast4;
   final CompanionSummaryModel? companionProfile;
 
   const UserModel({
@@ -92,10 +99,14 @@ class UserModel {
     this.profilePhoto = '',
     required this.role,
     this.address = const AddressModel(),
+    this.isAadhaarVerified = false,
+    this.aadhaarLast4 = '',
     this.companionProfile,
   });
 
   bool get isProfileComplete => fullName.trim().isNotEmpty;
+  bool get isGovtVerified =>
+      isAadhaarVerified || (companionProfile?.isKycApproved ?? false);
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
@@ -108,6 +119,8 @@ class UserModel {
       profilePhoto: (json['profilePhoto'] ?? '').toString(),
       role: (json['role'] ?? 'customer').toString(),
       address: AddressModel.fromJson(json['address'] as Map<String, dynamic>?),
+      isAadhaarVerified: json['isAadhaarVerified'] == true,
+      aadhaarLast4: (json['aadhaarLast4'] ?? '').toString(),
       companionProfile: json['companionProfile'] is Map<String, dynamic>
           ? CompanionSummaryModel.fromJson(
               json['companionProfile'] as Map<String, dynamic>,
