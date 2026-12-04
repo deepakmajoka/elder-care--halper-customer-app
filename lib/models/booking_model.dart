@@ -408,6 +408,15 @@ class BookingModel {
   final PartnerLocationModel? lastPartnerLocation;
   final String startPin;
   final bool isStartPinVerified;
+  final String dropPin;
+  final bool isDropPinVerified;
+  final DateTime? actualStartTime;
+  final DateTime? actualEndTime;
+  final int bookedDurationMinutes;
+  final int? actualDurationMinutes;
+  final int extraMinutesBilled;
+  final int overtimeAmount;
+  final String overtimePaymentStatus;
   final String specialInstructions;
   final PricingModel pricing;
   final UserModel? assignedCompanion;
@@ -434,6 +443,15 @@ class BookingModel {
     this.lastPartnerLocation,
     this.startPin = '',
     this.isStartPinVerified = false,
+    this.dropPin = '',
+    this.isDropPinVerified = false,
+    this.actualStartTime,
+    this.actualEndTime,
+    this.bookedDurationMinutes = 120,
+    this.actualDurationMinutes,
+    this.extraMinutesBilled = 0,
+    this.overtimeAmount = 0,
+    this.overtimePaymentStatus = 'none',
     this.specialInstructions = '',
     required this.pricing,
     this.assignedCompanion,
@@ -457,6 +475,7 @@ class BookingModel {
         'in_progress',
         'reached_hospital_or_market',
         'consultation_or_shopping_done',
+        'awaiting_overtime_payment',
       ].contains(status);
 
   bool get isPaid => pricing.paymentStatus == 'paid';
@@ -468,6 +487,15 @@ class BookingModel {
     UserModel? assignedCompanion,
     PartnerLocationModel? lastPartnerLocation,
     bool? isStartPinVerified,
+    bool? isDropPinVerified,
+    DateTime? actualStartTime,
+    DateTime? actualEndTime,
+    int? bookedDurationMinutes,
+    int? actualDurationMinutes,
+    int? extraMinutesBilled,
+    int? overtimeAmount,
+    String? overtimePaymentStatus,
+    PricingModel? pricing,
   }) {
     return BookingModel(
       id: id,
@@ -486,8 +514,20 @@ class BookingModel {
       lastPartnerLocation: lastPartnerLocation ?? this.lastPartnerLocation,
       startPin: startPin,
       isStartPinVerified: isStartPinVerified ?? this.isStartPinVerified,
+      dropPin: dropPin,
+      isDropPinVerified: isDropPinVerified ?? this.isDropPinVerified,
+      actualStartTime: actualStartTime ?? this.actualStartTime,
+      actualEndTime: actualEndTime ?? this.actualEndTime,
+      bookedDurationMinutes:
+          bookedDurationMinutes ?? this.bookedDurationMinutes,
+      actualDurationMinutes:
+          actualDurationMinutes ?? this.actualDurationMinutes,
+      extraMinutesBilled: extraMinutesBilled ?? this.extraMinutesBilled,
+      overtimeAmount: overtimeAmount ?? this.overtimeAmount,
+      overtimePaymentStatus:
+          overtimePaymentStatus ?? this.overtimePaymentStatus,
       specialInstructions: specialInstructions,
-      pricing: pricing,
+      pricing: pricing ?? this.pricing,
       assignedCompanion: assignedCompanion ?? this.assignedCompanion,
       status: status ?? this.status,
       timelineUpdates: timelineUpdates ?? this.timelineUpdates,
@@ -513,6 +553,8 @@ class BookingModel {
         return 'At Destination';
       case 'consultation_or_shopping_done':
         return 'Heading Back Home';
+      case 'awaiting_overtime_payment':
+        return 'Overtime Payment Due';
       case 'completed':
         return 'Completed';
       case 'cancelled':
@@ -564,6 +606,24 @@ class BookingModel {
           : null,
       startPin: (json['startPin'] ?? '').toString(),
       isStartPinVerified: json['isStartPinVerified'] == true,
+      dropPin: (json['dropPin'] ?? '').toString(),
+      isDropPinVerified: json['isDropPinVerified'] == true,
+      actualStartTime:
+          DateTime.tryParse((json['actualStartTime'] ?? '').toString()),
+      actualEndTime:
+          DateTime.tryParse((json['actualEndTime'] ?? '').toString()),
+      bookedDurationMinutes:
+          (json['bookedDurationMinutes'] as num?)?.toInt() ??
+              _defaultDurationMinutes(
+                (json['durationType'] ?? 'half_day_4hrs').toString(),
+              ),
+      actualDurationMinutes:
+          (json['actualDurationMinutes'] as num?)?.toInt(),
+      extraMinutesBilled:
+          (json['extraMinutesBilled'] as num?)?.toInt() ?? 0,
+      overtimeAmount: (json['overtimeAmount'] as num?)?.toInt() ?? 0,
+      overtimePaymentStatus:
+          (json['overtimePaymentStatus'] ?? 'none').toString(),
       specialInstructions: (json['specialInstructions'] ?? '').toString(),
       pricing: PricingModel.fromJson(json['pricing'] as Map<String, dynamic>?),
       assignedCompanion: rawCompanion is Map<String, dynamic>
@@ -580,5 +640,17 @@ class BookingModel {
       cancellationReason: (json['cancellationReason'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()),
     );
+  }
+
+  static int _defaultDurationMinutes(String durationType) {
+    switch (durationType) {
+      case '2_hours_shopping':
+        return 120;
+      case 'full_day_8hrs':
+        return 480;
+      case 'half_day_4hrs':
+      default:
+        return 240;
+    }
   }
 }

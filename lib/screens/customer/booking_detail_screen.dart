@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -258,8 +260,43 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
     }
   }
 
+  Future<void> _handlePayOvertime(BookingModel booking) async {
+    final provider = context.read<BookingProvider>();
+    final updated = await provider.payOvertime(booking.id);
+    if (!mounted) return;
+
+    if (updated == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            provider.errorMessage ?? 'Could not complete overtime payment.',
+          ),
+          backgroundColor: AppTheme.coralDanger,
+        ),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Overtime balance of ₹${updated.overtimeAmount} paid! Trip completed safely.',
+        ),
+        backgroundColor: AppTheme.successGreen,
+      ),
+    );
+
+    if (updated.status == 'completed' &&
+        !updated.isReviewed &&
+        !_reviewPromptShown) {
+      _reviewPromptShown = true;
+      await _openReviewModal(updated);
+    }
+  }
+
   int _stepIndexForStatus(String status) {
     if (status == 'in_progress') return 3;
+    if (status == 'awaiting_overtime_payment') return 4;
     return _journeySteps.indexWhere((s) => s.key == status);
   }
 
@@ -335,13 +372,40 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                 const SizedBox(height: 14),
               ],
               _SummaryHeaderCard(booking: booking, service: service),
-              if (booking.startPin.isNotEmpty &&
+              if (booking.status == 'awaiting_overtime_payment' ||
+                  (booking.overtimeAmount > 0 &&
+                      booking.overtimePaymentStatus == 'pending')) ...[
+                const SizedBox(height: 14),
+                _OvertimeBillSummaryCard(
+                  booking: booking,
+                  isProcessing: provider.isProcessingPayment,
+                  onPayOvertime: () => _handlePayOvertime(booking),
+                ),
+              ] else if (booking.status == 'completed' &&
+                  booking.overtimeAmount > 0) ...[
+                const SizedBox(height: 14),
+                _OvertimeSettledCard(booking: booking),
+              ],
+              if (booking.isStartPinVerified &&
+                  booking.actualStartTime != null &&
+                  booking.status != 'completed' &&
+                  booking.status != 'cancelled' &&
+                  booking.status != 'awaiting_overtime_payment') ...[
+                const SizedBox(height: 14),
+                _CustomerLiveElapsedCard(
+                  startTime: booking.actualStartTime!,
+                  bookedDurationMinutes: booking.bookedDurationMinutes,
+                ),
+              ],
+              if ((booking.startPin.isNotEmpty || booking.dropPin.isNotEmpty) &&
                   booking.status != 'completed' &&
                   booking.status != 'cancelled') ...[
                 const SizedBox(height: 14),
-                _StartPinSecurityBox(
+                _DualSecurityPinsCard(
                   startPin: booking.startPin,
-                  isVerified: booking.isStartPinVerified,
+                  isStartVerified: booking.isStartPinVerified,
+                  dropPin: booking.dropPin,
+                  isDropVerified: booking.isDropPinVerified,
                 ),
               ],
               const SizedBox(height: 14),
@@ -776,13 +840,17 @@ class _CompanionCard extends StatelessWidget {
   }
 }
 
-class _StartPinSecurityBox extends StatelessWidget {
+class _DualSecurityPinsCard extends StatelessWidget {
   final String startPin;
-  final bool isVerified;
+  final bool isStartVerified;
+  final String dropPin;
+  final bool isDropVerified;
 
-  const _StartPinSecurityBox({
+  const _DualSecurityPinsCard({
     required this.startPin,
-    required this.isVerified,
+    required this.isStartVerified,
+    required this.dropPin,
+    required this.isDropVerified,
   });
 
   @override
@@ -790,56 +858,116 @@ class _StartPinSecurityBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isVerified ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isVerified ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-          width: 1.5,
-        ),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.shield_outlined, color: AppTheme.navyPrimary, size: 22),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '2-Step Trip Security PINs',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15.5,
+                    color: AppTheme.navyPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (startPin.isNotEmpty)
+            _PinBadgeTile(
+              title: isStartVerified
+                  ? 'Start PIN Verified ✓'
+                  : 'Start PIN (Share at Pickup)',
+              subtitle: isStartVerified
+                  ? 'Companion verified Start PIN and began the service.'
+                  : 'Share only when your CareBuddy reaches your pickup location.',
+              pin: startPin,
+              isVerified: isStartVerified,
+              accentColor: const Color(0xFFD97706),
+              softBgColor: const Color(0xFFFFFBEB),
+            ),
+          if (startPin.isNotEmpty && dropPin.isNotEmpty)
+            const SizedBox(height: 10),
+          if (dropPin.isNotEmpty)
+            _PinBadgeTile(
+              title: isDropVerified
+                  ? 'Drop PIN Verified ✓'
+                  : 'Drop PIN (Share ONLY after reaching home safely)',
+              subtitle: isDropVerified
+                  ? 'Drop-off PIN verified safely.'
+                  : 'Do NOT share early. Give this PIN only once the beneficiary reaches home safely.',
+              pin: dropPin,
+              isVerified: isDropVerified,
+              accentColor: AppTheme.navyPrimary,
+              softBgColor: const Color(0xFFEFF6FF),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PinBadgeTile extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String pin;
+  final bool isVerified;
+  final Color accentColor;
+  final Color softBgColor;
+
+  const _PinBadgeTile({
+    required this.title,
+    required this.subtitle,
+    required this.pin,
+    required this.isVerified,
+    required this.accentColor,
+    required this.softBgColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = isVerified ? const Color(0xFFECFDF5) : softBgColor;
+    final borderColor = isVerified ? const Color(0xFF10B981) : accentColor;
+    final titleColor = isVerified ? const Color(0xFF065F46) : accentColor;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.3),
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              isVerified ? Icons.verified_user_rounded : Icons.lock_rounded,
-              color: isVerified
-                  ? const Color(0xFF047857)
-                  : const Color(0xFFD97706),
-              size: 26,
-            ),
-          ),
-          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isVerified
-                      ? 'Trip Start PIN Verified ✓'
-                      : '4-Digit Trip Start Security PIN',
+                  title,
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
-                    fontSize: 14.5,
-                    color: isVerified
-                        ? const Color(0xFF065F46)
-                        : const Color(0xFF92400E),
+                    fontSize: 13.5,
+                    color: titleColor,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
-                  isVerified
-                      ? 'Your CareBuddy verified PIN $startPin and started the trip.'
-                      : 'Share this PIN with your CareBuddy only when they arrive at your doorstep.',
+                  subtitle,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     color: isVerified
                         ? const Color(0xFF047857)
-                        : const Color(0xFF78350F),
+                        : const Color(0xFF475569),
                   ),
                 ),
               ],
@@ -849,16 +977,292 @@ class _StartPinSecurityBox extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: AppTheme.navyPrimary,
-              borderRadius: BorderRadius.circular(12),
+              color: isVerified ? const Color(0xFF047857) : AppTheme.navyPrimary,
+              borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              startPin.split('').join(' '),
+              pin.split('').join(' '),
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 18,
+                fontSize: 17,
                 fontWeight: FontWeight.w800,
-                letterSpacing: 1.5,
+                letterSpacing: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomerLiveElapsedCard extends StatefulWidget {
+  final DateTime startTime;
+  final int bookedDurationMinutes;
+
+  const _CustomerLiveElapsedCard({
+    required this.startTime,
+    required this.bookedDurationMinutes,
+  });
+
+  @override
+  State<_CustomerLiveElapsedCard> createState() =>
+      _CustomerLiveElapsedCardState();
+}
+
+class _CustomerLiveElapsedCardState extends State<_CustomerLiveElapsedCard> {
+  Timer? _timer;
+  late Duration _elapsed;
+
+  @override
+  void initState() {
+    super.initState();
+    _elapsed = _computeElapsed();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsed = _computeElapsed());
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _CustomerLiveElapsedCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.startTime != widget.startTime) {
+      _elapsed = _computeElapsed();
+    }
+  }
+
+  Duration _computeElapsed() {
+    final diff = DateTime.now().difference(widget.startTime);
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  String _formatHoursMinutes(int totalMinutes) {
+    final hours = (totalMinutes ~/ 60).toString().padLeft(2, '0');
+    final mins = (totalMinutes % 60).toString().padLeft(2, '0');
+    return '${hours}h ${mins}m';
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsedMinutes = _elapsed.inMinutes;
+    final secs = (_elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    final bookedMinutes =
+        widget.bookedDurationMinutes > 0 ? widget.bookedDurationMinutes : 120;
+    final graceLimitMinutes = bookedMinutes + 15;
+    final isOvertime = elapsedMinutes > graceLimitMinutes;
+    final isInGrace =
+        elapsedMinutes > bookedMinutes && elapsedMinutes <= graceLimitMinutes;
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color textColor;
+    if (isOvertime) {
+      bgColor = const Color(0xFFFEF2F2);
+      borderColor = const Color(0xFFEF4444);
+      textColor = const Color(0xFFB91C1C);
+    } else if (isInGrace) {
+      bgColor = const Color(0xFFFFFBEB);
+      borderColor = const Color(0xFFF59E0B);
+      textColor = const Color(0xFFB45309);
+    } else {
+      bgColor = const Color(0xFFF0FDFA);
+      borderColor = const Color(0xFF0D9488);
+      textColor = const Color(0xFF0F766E);
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.timer_rounded, color: textColor, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Live Trip Timer: ${_formatHoursMinutes(elapsedMinutes)}:${secs}s / ${_formatHoursMinutes(bookedMinutes)} booked',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    color: textColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isOvertime
+                ? 'Overtime active (+${elapsedMinutes - bookedMinutes} mins over booked time). Extra time is billed at ₹99 per extra 30 mins.'
+                : 'Includes 15-minute grace period after booked package hours • ₹99 per extra 30 mins thereafter.',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OvertimeBillSummaryCard extends StatelessWidget {
+  final BookingModel booking;
+  final bool isProcessing;
+  final VoidCallback onPayOvertime;
+
+  const _OvertimeBillSummaryCard({
+    required this.booking,
+    required this.isProcessing,
+    required this.onPayOvertime,
+  });
+
+  String _formatTime(DateTime? dt) {
+    if (dt == null) return '—';
+    final local = dt.toLocal();
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final min = local.minute.toString().padLeft(2, '0');
+    final amPm = local.hour >= 12 ? 'PM' : 'AM';
+    return '$hour12:$min $amPm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actualMins = booking.actualDurationMinutes ?? 0;
+
+    return Card(
+      color: const Color(0xFFFFFBEB),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFF59E0B), width: 1.6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.receipt_long_rounded, color: Color(0xFFD97706)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Overtime Bill Summary',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16.5,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Start: ${_formatTime(booking.actualStartTime)}  •  Drop: ${_formatTime(booking.actualEndTime)}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+                color: Color(0xFF78350F),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Actual Duration: $actualMins mins (Booked: ${booking.bookedDurationMinutes} mins + 15-min grace)',
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFF78350F),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Extra Time Billed: ${booking.extraMinutesBilled} mins (@ ₹99 / 30 mins) = ₹${booking.overtimeAmount}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 14,
+                color: Color(0xFFB45309),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: isProcessing ? null : onPayOvertime,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFD97706),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: isProcessing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.payment_rounded),
+                label: Text(
+                  isProcessing
+                      ? 'Settling Overtime...'
+                      : 'Pay Overtime Balance (₹${booking.overtimeAmount})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OvertimeSettledCard extends StatelessWidget {
+  final BookingModel booking;
+
+  const _OvertimeSettledCard({required this.booking});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF10B981)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle_rounded, color: Color(0xFF047857)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Overtime Settled (₹${booking.overtimeAmount} for +${booking.extraMinutesBilled} mins) • Total Paid: ₹${booking.pricing.totalAmount}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: Color(0xFF065F46),
               ),
             ),
           ),

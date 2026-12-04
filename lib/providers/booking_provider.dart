@@ -372,6 +372,28 @@ class BookingProvider extends ChangeNotifier {
 
     final updated = current.copyWith(
       status: newStatus,
+      isStartPinVerified: payload['isStartPinVerified'] is bool
+          ? payload['isStartPinVerified'] as bool
+          : null,
+      isDropPinVerified: payload['isDropPinVerified'] is bool
+          ? payload['isDropPinVerified'] as bool
+          : null,
+      actualStartTime: payload['actualStartTime'] != null
+          ? DateTime.tryParse(payload['actualStartTime'].toString())
+          : null,
+      actualEndTime: payload['actualEndTime'] != null
+          ? DateTime.tryParse(payload['actualEndTime'].toString())
+          : null,
+      bookedDurationMinutes:
+          (payload['bookedDurationMinutes'] as num?)?.toInt(),
+      actualDurationMinutes:
+          (payload['actualDurationMinutes'] as num?)?.toInt(),
+      extraMinutesBilled: (payload['extraMinutesBilled'] as num?)?.toInt(),
+      overtimeAmount: (payload['overtimeAmount'] as num?)?.toInt(),
+      overtimePaymentStatus: payload['overtimePaymentStatus']?.toString(),
+      pricing: payload['pricing'] is Map<String, dynamic>
+          ? PricingModel.fromJson(payload['pricing'] as Map<String, dynamic>)
+          : null,
       timelineUpdates: updatedTimeline,
     );
     _selectedBooking = updated;
@@ -399,6 +421,56 @@ class BookingProvider extends ChangeNotifier {
     _selectedBooking = updated;
     _syncBookingInLists(updated);
     notifyListeners();
+  }
+
+  /// POST /api/bookings/:id/pay-overtime
+  Future<BookingModel?> payOvertime(
+    String bookingId, {
+    String? razorpayOrderId,
+    String? razorpayPaymentId,
+    String? razorpaySignature,
+  }) async {
+    _isProcessingPayment = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final response = await _apiClient.post(
+        '${ApiConstants.bookings}/$bookingId/pay-overtime',
+        data: {
+          if (razorpayOrderId != null && razorpayOrderId.isNotEmpty)
+            'razorpayOrderId': razorpayOrderId,
+          if (razorpayPaymentId != null && razorpayPaymentId.isNotEmpty)
+            'razorpayPaymentId': razorpayPaymentId,
+          if (razorpaySignature != null && razorpaySignature.isNotEmpty)
+            'razorpaySignature': razorpaySignature,
+        },
+      );
+
+      final data = response['data'] as Map<String, dynamic>?;
+      final bookingJson = data?['booking'] as Map<String, dynamic>?;
+      if (bookingJson == null) {
+        throw const ApiException('Invalid overtime payment response.');
+      }
+
+      final updated = BookingModel.fromJson(bookingJson);
+      _selectedBooking = updated;
+      _syncBookingInLists(updated);
+
+      _isProcessingPayment = false;
+      notifyListeners();
+      return updated;
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      _isProcessingPayment = false;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      _errorMessage = 'Could not pay overtime charge: $e';
+      _isProcessingPayment = false;
+      notifyListeners();
+      return null;
+    }
   }
 
   /// POST /api/bookings/:id/sos
